@@ -1,6 +1,6 @@
 {
   "name": "@strand/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "REST API for Strand: start, inspect and control workflow runs.",
   "license": "MIT",
   "type": "module",
