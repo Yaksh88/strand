@@ -15,7 +15,12 @@ export interface WorkflowOptions {
 
 export function createWorkflows(services: Services, pool: pg.Pool, options: WorkflowOptions = {}) {
   const fulfillOrder = workflow(
-    { name: "fulfill-order", retry: { maxAttempts: 8, initialDelayMs: 200, maxDelayMs: 5000 } },
+    {
+      name: "fulfill-order",
+      // No call to a service should take 10 seconds; if one does, abort it and retry.
+      stepTimeout: "10s",
+      retry: { maxAttempts: 8, initialDelayMs: 200, maxDelayMs: 5000 },
+    },
     async (ctx, input: OrderInput) => {
       const charge = await ctx.step("charge-card", () =>
         services.payments.charge(

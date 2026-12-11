@@ -265,6 +265,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
         history,
         store: this.store,
         defaults: definition.retry,
+        stepTimeoutMs: definition.stepTimeoutMs,
         signal: controller.signal,
         logger: this.logger,
       });
