@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@fastify/static": "^10.1.12",
+    "@fastify/static": "^11.0.0",
     "@strand/sdk": "workspace:*",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^7.0.0",
@@ -24,11 +24,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
