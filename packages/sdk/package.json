@@ -1,6 +1,6 @@
 {
   "name": "@strand/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Durable workflows on Postgres for TypeScript.",
   "license": "MIT",
   "type": "module",
