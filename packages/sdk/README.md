@@ -82,19 +82,21 @@ Two consequences to design for:
 ### `workflow(options | name, fn)`
 
 `options`: `name`, and `retry` (a partial policy: `maxAttempts` 3, `initialDelayMs` 1000,
-`backoffCoefficient` 2, `maxDelayMs` 60000; jittered) used as the default for the workflow's steps.
+`backoffCoefficient` 2, `maxDelayMs` 60000; jittered) and `stepTimeout` (how long one attempt of a
+step may run) used as the defaults for the workflow's steps. Set a `stepTimeout`: a step that never
+returns otherwise keeps its run (and the lease, through heartbeats) for as long as the worker lives.
 
 ### `ctx`
 
-| Member                                | Meaning                                                                                                                                                                  |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `step(name, fn, { retry }?)`          | Run `fn` once and store its result. Retries on failure with backoff; once attempts run out it throws `StepFailedError` into your code, which can catch it and compensate |
-| `sleep(name, duration)`               | Durable timer. Durations are milliseconds or `"500ms"`, `"30s"`, `"10m"`, `"2h"`, `"1d"`                                                                                 |
-| `waitForSignal(name, { timeout }?)`   | Resolves `{ timedOut: false, payload }` or `{ timedOut: true }`. Signals sent early are buffered and consumed in order                                                   |
-| `now()`                               | Current time, recorded so a resumed run sees the same value                                                                                                              |
-| `idempotencyKey(stepName)`            | Stable key for the step, for external idempotency                                                                                                                        |
-| `signal`                              | An `AbortSignal` that fires if the worker loses the run or shuts down; pass it to long operations                                                                        |
-| `runId`, `workflow`, `attempt`, `log` | Run metadata and a logger                                                                                                                                                |
+| Member                                | Meaning                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `step(name, fn, { retry, timeout }?)` | Run `fn` once and store its result. Retries on failure with backoff; once attempts run out it throws `StepFailedError` into your code, which can catch it and compensate. `fn` receives an `AbortSignal`; with a `timeout`, an attempt that runs too long is aborted and counted as a failed attempt (`StepTimeoutError`) |
+| `sleep(name, duration)`               | Durable timer. Durations are milliseconds or `"500ms"`, `"30s"`, `"10m"`, `"2h"`, `"1d"`                                                                                                                                                                                                                                  |
+| `waitForSignal(name, { timeout }?)`   | Resolves `{ timedOut: false, payload }` or `{ timedOut: true }`. Signals sent early are buffered and consumed in order                                                                                                                                                                                                    |
+| `now()`                               | Current time, recorded so a resumed run sees the same value                                                                                                                                                                                                                                                               |
+| `idempotencyKey(stepName)`            | Stable key for the step, for external idempotency                                                                                                                                                                                                                                                                         |
+| `signal`                              | An `AbortSignal` that fires if the worker loses the run or shuts down; pass it to long operations                                                                                                                                                                                                                         |
+| `runId`, `workflow`, `attempt`, `log` | Run metadata and a logger                                                                                                                                                                                                                                                                                                 |
 
 Repeated step names (in a loop) get distinct keys (`send`, `send#2`, ...).
 

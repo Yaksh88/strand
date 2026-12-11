@@ -3,12 +3,19 @@ import type { Logger } from "pino";
 import { backoffDelay } from "./backoff.js";
 import type { Duration } from "./duration.js";
 import { parseDuration } from "./duration.js";
-import { LeaseLostError, serializeError, StepFailedError } from "./errors.js";
+import { LeaseLostError, serializeError, StepFailedError, StepTimeoutError } from "./errors.js";
 import { toJson, type Store } from "./store.js";
 import type { Lease, RetryPolicy, RunRecord, SignalRecord, StepRecord } from "./types.js";
 
 export interface StepOptions {
   retry?: Partial<RetryPolicy>;
+  /**
+   * Longest one attempt may run. When it passes, the attempt's `signal` is aborted and the
+   * attempt counts as failed (`StepTimeoutError`), so it is retried like any other failure.
+   * A function that ignores the signal keeps running in the background; its late result is
+   * discarded.
+   */
+  timeout?: Duration;
 }
 
 export type SignalResult<T> = { timedOut: false; payload: T } | { timedOut: true };
@@ -29,7 +36,11 @@ export interface WorkflowContext {
    * Results are stored as JSON: `undefined` becomes `null` and a `Date` becomes an ISO string,
    * on the first run as well as on replays, so both see the same value.
    */
-  step<T>(name: string, fn: () => Promise<T> | T, opts?: StepOptions): Promise<T>;
+  step<T>(
+    name: string,
+    fn: (signal: AbortSignal) => Promise<T> | T,
+    opts?: StepOptions,
+  ): Promise<T>;
 
   /** Sleep without holding a worker. The wake-up time is fixed the first time it is reached. */
   sleep(name: string, duration: Duration): Promise<void>;
@@ -64,6 +75,8 @@ export interface ContextInit {
   history: { steps: StepRecord[]; signals: SignalRecord[] };
   store: Store;
   defaults: RetryPolicy;
+  /** Default step timeout in milliseconds, from the workflow definition. */
+  stepTimeoutMs?: number | undefined;
   signal: AbortSignal;
   logger: Logger;
   clock?: () => Date;
@@ -104,7 +117,45 @@ export function createContext(init: ContextInit): EngineContext {
     if (signal.aborted) throw new LeaseLostError(`Run ${run.id} is no longer held by this worker`);
   }
 
-  async function step<T>(name: string, fn: () => Promise<T> | T, opts?: StepOptions): Promise<T> {
+  const describeMs = (ms: number) =>
+    ms >= 1000 && ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`;
+
+  /** Run one attempt of a step function, aborting it if it outlives `timeoutMs`. */
+  async function attempt<T>(
+    key: string,
+    fn: (signal: AbortSignal) => Promise<T> | T,
+    timeoutMs: number | undefined,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const forwardAbort = () => controller.abort(signal.reason);
+    signal.addEventListener("abort", forwardAbort, { once: true });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const running = Promise.resolve().then(() => fn(controller.signal));
+      if (timeoutMs === undefined) return await running;
+      // If the function finishes after the timeout, its late rejection must not go unhandled.
+      running.catch(() => {});
+      const timedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const error = new StepTimeoutError(
+            `Step "${key}" timed out after ${describeMs(timeoutMs)}`,
+          );
+          controller.abort(error);
+          reject(error);
+        }, timeoutMs);
+      });
+      return await Promise.race([running, timedOut]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", forwardAbort);
+    }
+  }
+
+  async function step<T>(
+    name: string,
+    fn: (signal: AbortSignal) => Promise<T> | T,
+    opts?: StepOptions,
+  ): Promise<T> {
     assertHeld();
     const key = nextKey(name);
     const previous = stored.get(key);
@@ -114,28 +165,30 @@ export function createContext(init: ContextInit): EngineContext {
     }
 
     const policy = { ...defaults, ...opts?.retry };
-    const attempt = (previous?.attempts ?? 0) + 1;
+    const attemptNumber = (previous?.attempts ?? 0) + 1;
+    const timeoutMs =
+      opts?.timeout === undefined ? init.stepTimeoutMs : parseDuration(opts.timeout);
     const startedAt = clock();
 
     let output: T;
     running.set(name, key);
     try {
-      output = await fn();
+      output = await attempt(key, fn, timeoutMs);
     } catch (error) {
       // The worker lost the run while fn was in flight: whatever fn threw is moot.
       assertHeld();
       const failure = serializeError(error);
-      if (attempt < policy.maxAttempts) {
-        const retryAt = new Date(clock().getTime() + backoffDelay(attempt, policy, random));
+      if (attemptNumber < policy.maxAttempts) {
+        const retryAt = new Date(clock().getTime() + backoffDelay(attemptNumber, policy, random));
         await store.scheduleStepRetry(lease, {
           stepKey: key,
           error: failure,
-          attempts: attempt,
+          attempts: attemptNumber,
           retryAt,
         });
         throw new Suspend();
       }
-      await store.failStep(lease, { stepKey: key, error: failure, attempts: attempt });
+      await store.failStep(lease, { stepKey: key, error: failure, attempts: attemptNumber });
       throw new StepFailedError(key, failure);
     } finally {
       running.delete(name);
@@ -157,11 +210,16 @@ export function createContext(init: ContextInit): EngineContext {
           }`,
         ),
       );
-      await store.failStep(lease, { stepKey: key, error: failure, attempts: attempt });
+      await store.failStep(lease, { stepKey: key, error: failure, attempts: attemptNumber });
       throw new StepFailedError(key, failure);
     }
 
-    await store.completeStep(lease, { stepKey: key, output: result, attempts: attempt, startedAt });
+    await store.completeStep(lease, {
+      stepKey: key,
+      output: result,
+      attempts: attemptNumber,
+      startedAt,
+    });
     return result as T;
   }
 

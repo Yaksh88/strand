@@ -37,6 +37,9 @@ export class RunNotFoundError extends StrandError {}
 /** The run is in a state that doesn't allow the operation, e.g. retrying a run that hasn't failed. */
 export class InvalidStateError extends StrandError {}
 
+/** A step function ran longer than its timeout. It counts as a failed attempt and is retried. */
+export class StepTimeoutError extends StrandError {}
+
 export class InvalidCronError extends StrandError {}
 
 /** `waitForResult` gave up before the run reached a final state. */
